@@ -20,11 +20,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract Android project
+      - name: Extract Android project ZIP
         shell: bash
         run: |
           set -e
-
           ZIP_FILE=$(find . -maxdepth 2 -type f -iname "*.zip" | head -n 1)
 
           if [ -z "$ZIP_FILE" ]; then
@@ -38,13 +37,13 @@ jobs:
           PROJECT_DIR=$(find extracted -name settings.gradle.kts -type f -printf '%h\n' | head -n 1)
 
           if [ -z "$PROJECT_DIR" ]; then
-            echo "::error::settings.gradle.kts not found"
+            echo "::error::Android project not found"
             exit 1
           fi
 
           cp -a "$PROJECT_DIR"/. "$GITHUB_WORKSPACE"/
 
-      - name: Configure Kotlin Compose Compiler
+      - name: Fix Kotlin and navigation source
         shell: bash
         run: |
           set -e
@@ -54,19 +53,22 @@ jobs:
 
           root = Path("build.gradle.kts")
           app = Path("app/build.gradle.kts")
+          main = Path("app/src/main/java/com/mahabbat/alquran/MainActivity.kt")
 
-          if not root.exists() or not app.exists():
-              raise SystemExit("Required Gradle files are missing")
+          for file in (root, app, main):
+              if not file.exists():
+                  raise SystemExit(f"Missing file: {file}")
 
           root_text = root.read_text()
           app_text = app.read_text()
+          source = main.read_text()
 
           compose_plugin = 'id("org.jetbrains.kotlin.plugin.compose")'
 
           if compose_plugin not in root_text:
               marker = 'id("org.jetbrains.kotlin.android") version "2.0.21" apply false'
               if marker not in root_text:
-                  raise SystemExit("Kotlin 2.0.21 declaration not found")
+                  raise SystemExit("Kotlin 2.0.21 plugin declaration not found")
               root_text = root_text.replace(
                   marker,
                   marker + '\n    id("org.jetbrains.kotlin.plugin.compose") version "2.0.21" apply false',
@@ -83,10 +85,72 @@ jobs:
                   1
               )
 
+          main.write_text(source)
           root.write_text(root_text)
           app.write_text(app_text)
 
-          print("Kotlin Compose Compiler configured successfully")
+          old_function = '''@Composable
+          private fun NavItem(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, selected: Boolean, click: () -> Unit) {
+              NavigationBarItem(selected = selected, onClick = click, icon = { Icon(icon, null) },
+                  label = { Text(label, fontSize = 10.sp) }, colors = NavigationBarItemDefaults.colors(
+                      selectedIconColor = Rose, selectedTextColor = Rose, indicatorColor = RoseLight))
+          }'''
+
+          new_function = '''@Composable
+          private fun NavItem(
+              label: String,
+              icon: androidx.compose.ui.graphics.vector.ImageVector,
+              selected: Boolean,
+              modifier: Modifier = Modifier,
+              click: () -> Unit
+          ) {
+              Column(
+                  modifier = modifier
+                      .clickable(onClick = click)
+                      .padding(vertical = 8.dp),
+                  horizontalAlignment = Alignment.CenterHorizontally
+              ) {
+                  Icon(
+                      imageVector = icon,
+                      contentDescription = label,
+                      tint = if (selected) Rose else Ink.copy(alpha = 0.6f)
+                  )
+                  Text(
+                      text = label,
+                      fontSize = 10.sp,
+                      color = if (selected) Rose else Ink.copy(alpha = 0.6f)
+                  )
+              }
+          }'''
+
+          if "private fun NavItem(" in source:
+              start = source.index("@Composable\nprivate fun NavItem(")
+              end = source.index("\n\n@Composable", start + 1)
+              source = source[:start] + new_function + source[end:]
+
+          replacements = {
+              'NavItem("الرئيسية", Icons.Default.Home, page == "home") {':
+              'NavItem("الرئيسية", Icons.Default.Home, page == "home", Modifier.weight(1f)) {',
+
+              'NavItem("الحلقات", Icons.Default.Groups, page == "rings") {':
+              'NavItem("الحلقات", Icons.Default.Groups, page == "rings", Modifier.weight(1f)) {',
+
+              'NavItem("التلميذات", Icons.Default.People, page == "students") {':
+              'NavItem("التلميذات", Icons.Default.People, page == "students", Modifier.weight(1f)) {',
+
+              'NavItem("التقارير", Icons.Default.BarChart, page == "reports") {':
+              'NavItem("التقارير", Icons.Default.BarChart, page == "reports", Modifier.weight(1f)) {'
+          }
+
+          for old, new in replacements.items():
+              source = source.replace(old, new)
+
+          main.write_text(source)
+
+          if "NavigationBarItem(" in source:
+              raise SystemExit("NavigationBarItem still exists in source")
+
+          print("Kotlin Compose and bottom navigation fixes applied")
           PY
 
       - name: Set up JDK 17
@@ -100,13 +164,10 @@ jobs:
         with:
           accept-android-sdk-licenses: 'true'
 
-      - name: Set up Gradle 8.9
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-
-      - name: Verify Gradle configuration
-        run: gradle --version
 
       - name: Build Debug APK
         run: gradle :app:assembleDebug --stacktrace
