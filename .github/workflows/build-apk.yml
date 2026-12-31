@@ -1,3 +1,4 @@
+
 name: Build Mahabbat AlQuran APK
 
 on:
@@ -21,13 +22,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Find and extract project ZIP
+      - name: Extract Android project ZIP
         shell: bash
         run: |
           ZIP_FILE=$(find . -maxdepth 2 -type f -iname "*.zip" | head -n 1)
 
           if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: Project ZIP file not found."
+            echo "Project ZIP not found"
             exit 1
           fi
 
@@ -37,7 +38,7 @@ jobs:
           PROJECT_DIR=$(find extracted -name "settings.gradle.kts" -type f -printf '%h\n' | head -n 1)
 
           if [ -z "$PROJECT_DIR" ]; then
-            echo "ERROR: settings.gradle.kts not found in ZIP."
+            echo "Android project not found inside ZIP"
             exit 1
           fi
 
@@ -49,8 +50,10 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Accept Android SDK licenses
+        shell: bash
+        run: |
+          yes | sdkmanager --licenses
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
